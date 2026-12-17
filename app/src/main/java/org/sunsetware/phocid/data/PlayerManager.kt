@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import org.sunsetware.phocid.AUDIO_SESSION_ID_KEY
 import org.sunsetware.phocid.PlaybackService
 import org.sunsetware.phocid.SET_TIMER_COMMAND
+import org.sunsetware.phocid.TIMER_DURATION_KEY
 import org.sunsetware.phocid.TIMER_FINISH_LAST_TRACK_KEY
 import org.sunsetware.phocid.TIMER_TARGET_KEY
 import org.sunsetware.phocid.utils.coerceInOrMin
@@ -255,6 +256,7 @@ class PlayerManager(
                     TIMER_TARGET_KEY,
                     SystemClock.elapsedRealtime() + settings.duration.inWholeMilliseconds,
                 ),
+                Pair(TIMER_DURATION_KEY, settings.duration.inWholeMilliseconds),
                 Pair(TIMER_FINISH_LAST_TRACK_KEY, settings.finishLastTrack),
             ),
         )
