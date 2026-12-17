@@ -28,6 +28,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -44,11 +45,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.sunsetware.phocid.data.DefaultShuffleMode
+import org.sunsetware.phocid.data.PersistentUiState
+import org.sunsetware.phocid.data.PlayerTimerSettings
 import org.sunsetware.phocid.data.capturePlayerState
 import org.sunsetware.phocid.data.captureTransientState
 import org.sunsetware.phocid.data.getChildMediaItems
 import org.sunsetware.phocid.data.getMediaItem
 import org.sunsetware.phocid.data.isFavorite
+import org.sunsetware.phocid.data.loadCbor
 import org.sunsetware.phocid.data.restorePlayerState
 import org.sunsetware.phocid.data.search
 import org.sunsetware.phocid.data.transformMediaSessionCallbackItems
@@ -74,6 +78,8 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var defaultShuffleModeTrack = DefaultShuffleMode.KEEP_CURRENT
     @Volatile private var defaultShuffleModeList = DefaultShuffleMode.KEEP_CURRENT
 
+    private lateinit var timerSettings: PlayerTimerSettings
+
     override fun onCreate() {
         super.onCreate()
         while (!GlobalData.initialized.get()) {
@@ -86,6 +92,10 @@ class PlaybackService : MediaLibraryService() {
                 GlobalData.preferences.value.previousButtonRestartsCurrentTrack
                     .maxSeekToPreviousPositionMs,
             )
+
+        timerSettings =
+            loadCbor<PersistentUiState>(this, UI_STATE_FILE_NAME, false)?.playerTimerSettings
+                ?: PlayerTimerSettings()
 
         // Integrate with system equalizer.
         sendBroadcast(
@@ -177,10 +187,30 @@ class PlaybackService : MediaLibraryService() {
 
     private fun createListener(player: CustomizedPlayer): Player.Listener {
         return object : Player.Listener {
+            private var playbackStarted = false
+
             override fun onEvents(player: Player, events: Player.Events) {
                 GlobalData.playerState.update { player.capturePlayerState() }
                 GlobalData.playerTransientState.update { player.captureTransientState() }
                 mediaSession?.setMediaButtonPreferences(commandButtons(player))
+
+                if (
+                    !player.playWhenReady ||
+                        player.playbackState == Player.STATE_ENDED ||
+                        player.playbackState == Player.STATE_IDLE
+                ) {
+                    playbackStarted = false
+                } else if (player.isPlaying && !playbackStarted) {
+                    playbackStarted = true
+                    mediaSession?.let { session ->
+                        setTimer(
+                            player,
+                            session,
+                            SystemClock.elapsedRealtime() + timerSettings.duration.inWholeMilliseconds,
+                            timerSettings.finishLastTrack,
+                        )
+                    }
+                }
 
                 if (
                     events.containsAny(
@@ -480,10 +510,18 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun onSetTimer(player: CustomizedPlayer, session: MediaSession, args: Bundle) {
+        val target = args.getLong(TIMER_TARGET_KEY, -1)
+        val finishLastTrack = args.getBoolean(TIMER_FINISH_LAST_TRACK_KEY, true)
+        if (target >= 0 && args.containsKey(TIMER_DURATION_KEY)) {
+            timerSettings =
+                PlayerTimerSettings(args.getLong(TIMER_DURATION_KEY).milliseconds, finishLastTrack)
+        }
+        setTimer(player, session, target, finishLastTrack)
+    }
+
+    private fun setTimer(player: Player, session: MediaSession, target: Long, finishLastTrack: Boolean) {
         runBlocking {
             timerMutex.withLock {
-                val target = args.getLong(TIMER_TARGET_KEY, -1)
-                val finishLastTrack = args.getBoolean(TIMER_FINISH_LAST_TRACK_KEY, true)
                 timerTarget = target
                 timerFinishLastTrack = finishLastTrack
                 session.updateSessionExtras {
@@ -491,7 +529,7 @@ class PlaybackService : MediaLibraryService() {
                     putBoolean(TIMER_FINISH_LAST_TRACK_KEY, finishLastTrack)
                 }
                 timerJob?.cancel()
-                timerJob = newTimerJob(player)
+                timerJob = if (target >= 0) newTimerJob(player) else null
             }
         }
     }
