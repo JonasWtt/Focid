@@ -8,6 +8,8 @@ image:https://img.shields.io/badge/official-website-blue[Official website,link=h
 image:https://img.shields.io/badge/works_on-my_machine-yellow[Works on my machine]
 image:https://img.shields.io/github/license/tjysunset/phocid[License]
 
+Focid is the same app as Phocid, with one change: the sleep timer starts automatically every time you start or resume playback.
+
 NOTE: https://github.com/TJYSunset/Phocid/issues/185[Phocid is currently in maintenance mode.]
 
 image:metadata/en-US/images/phoneScreenshots/00-screenshot-home-tracks.png[Screenshot,15%]
